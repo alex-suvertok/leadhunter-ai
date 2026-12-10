@@ -1,0 +1,37 @@
+/* LeadHunter AI admin polish — minimal overrides on top of Django default admin CSS. */
+
+/* Header: compact, wrapped, no overlap */
+#header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: 10px 20px; }
+#header .user-tools { margin-left: auto; text-align: right; float: none; font-size: .8125rem; line-height: 1.5; }
+#branding h1 { font-size: 1.125rem; margin: 0; }
+
+/* Sidebar: compact, readable */
+#nav-sidebar { padding: 10px 12px; }
+#nav-sidebar .module caption, #nav-sidebar .module th { padding: 6px 8px; }
+#nav-sidebar a { padding: 4px 8px; }
+#nav-sidebar .module ul { margin: 4px 0; }
+
+/* Content & tables: readable alignment/spacing */
+#content { padding: 16px 20px; }
+#result_list { width: 100%; border-collapse: collapse; }
+#result_list th, #result_list td { padding: 6px 10px; vertical-align: top; }
+#changelist-search { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: 12px; }
+#changelist-search input[type="text"], #changelist-search input[type="search"] { min-width: 220px; }
+.xfull .paginator { margin-top: 12px; }
+
+/* Filters visually separated */
+#changelist-filter { padding: 10px 12px; }
+#changelist-filter h3 { margin-top: 0; }
+
+/* Login page centering */
+.login #content { max-width: 420px; margin: 6vh auto; }
+
+/* Responsive: no horizontal overflow, controls wrap */
+@media (max-width: 1024px) {
+  #header .user-tools { margin-left: 0; text-align: left; }
+}
+@media (max-width: 767px) {
+  #content { padding: 12px; }
+  #changelist-search input[type="text"], #changelist-search input[type="search"] { min-width: 0; flex: 1 1 160px; }
+  .results { overflow-x: auto; }
+}

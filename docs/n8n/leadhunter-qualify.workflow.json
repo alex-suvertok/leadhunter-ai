@@ -1,0 +1,428 @@
+{
+  "name": "LeadHunter AI \u2014 Qualify Lead",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "lead-id",
+              "name": "lead_id",
+              "value": 1,
+              "type": "number"
+            },
+            {
+              "id": "research-id",
+              "name": "company_research_id",
+              "value": 1,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "edit-fields",
+      "name": "Edit Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        110,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst lead_id = Number(input.lead_id);\nconst company_research_id = Number(input.company_research_id);\nif (!Number.isInteger(lead_id) || lead_id < 1) throw new Error('lead_id must be a positive integer');\nif (!Number.isInteger(company_research_id) || company_research_id < 1) throw new Error('company_research_id must be a positive integer');\nreturn [{ json: { lead_id, company_research_id } }];"
+      },
+      "id": "input-validate",
+      "name": "Input / Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst idempotency_key = `leadhunter:${item.lead_id}:${item.company_research_id}:${$execution.id}`;\nreturn [{ json: { ...item, idempotency_key } }];"
+      },
+      "id": "gen-key",
+      "name": "Generate Idempotency Key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://<TUNNEL_HOST>/api/v1/leads/{{ $json.lead_id }}/qualify/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "httpHeaderAuth": {
+          "name": "Django LeadHunter API"
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { company_research_id: $json.company_research_id } }}",
+        "options": {
+          "timeout": 180000,
+          "response": {
+            "responseFormat": "json"
+          }
+        }
+      },
+      "id": "http-qualify",
+      "name": "HTTP Request \u2014 Django Qualification API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "retryOnFail": false,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst httpStatus = Number(item.statusCode ?? item.status ?? item.error?.statusCode ?? 0);\nconst body = (item.body && typeof item.body === 'object') ? item.body : item;\nconst apiStatus = body.status ?? null;\nlet category = 'other';\nif (httpStatus === 200 && apiStatus === 'completed') category = 'completed';\nelse if (httpStatus === 400) category = 'invalid_request';\nelse if (httpStatus === 401) category = 'auth_error';\nelse if (httpStatus === 404) category = 'not_found';\nelse if (httpStatus === 409) category = 'conflict';\nelse if ([502, 503, 504].includes(httpStatus)) category = 'provider_error';\nelse if (httpStatus === 500) category = 'server_error';\nreturn [{ json: {\n  category,\n  http_status: httpStatus,\n  api_status: apiStatus,\n  analysis_id: body.analysis_id ?? null,\n  scores: body.scores ?? null,\n  confidence: body.confidence ?? null,\n  manual_review_required: body.manual_review_required ?? null,\n  manual_review_reasons: body.manual_review_reasons ?? [],\n  warnings: body.warnings ?? [],\n  provider: body.provider ?? null,\n  model: body.model ?? null,\n  prompt_version: body.prompt_version ?? null,\n  duration_ms: body.duration_ms ?? null,\n  idempotent_replay: body.idempotent_replay ?? false,\n  error_code: body.error?.code ?? null,\n  error_message: body.error?.message ?? null\n} }];"
+      },
+      "id": "normalize",
+      "name": "Normalize Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": [
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "loose"
+              },
+              "conditions": [
+                {
+                  "id": "r-completed",
+                  "leftValue": "={{ $json.category }}",
+                  "rightValue": "completed",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals"
+                  }
+                }
+              ],
+              "combinator": "and"
+            }
+          },
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "loose"
+              },
+              "conditions": [
+                {
+                  "id": "r-400",
+                  "leftValue": "={{ $json.category }}",
+                  "rightValue": "invalid_request",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals"
+                  }
+                }
+              ],
+              "combinator": "and"
+            }
+          },
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "loose"
+              },
+              "conditions": [
+                {
+                  "id": "r-401",
+                  "leftValue": "={{ $json.category }}",
+                  "rightValue": "auth_error",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals"
+                  }
+                }
+              ],
+              "combinator": "and"
+            }
+          },
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "loose"
+              },
+              "conditions": [
+                {
+                  "id": "r-404",
+                  "leftValue": "={{ $json.category }}",
+                  "rightValue": "not_found",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals"
+                  }
+                }
+              ],
+              "combinator": "and"
+            }
+          },
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "loose"
+              },
+              "conditions": [
+                {
+                  "id": "r-409",
+                  "leftValue": "={{ $json.category }}",
+                  "rightValue": "conflict",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals"
+                  }
+                }
+              ],
+              "combinator": "and"
+            }
+          },
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "loose"
+              },
+              "conditions": [
+                {
+                  "id": "r-prov",
+                  "leftValue": "={{ $json.category }}",
+                  "rightValue": "provider_error",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals"
+                  }
+                }
+              ],
+              "combinator": "and"
+            }
+          },
+          {
+            "conditions": {
+              "options": {
+                "caseSensitive": true,
+                "leftValue": "",
+                "typeValidation": "loose"
+              },
+              "conditions": [
+                {
+                  "id": "r-500",
+                  "leftValue": "={{ $json.category }}",
+                  "rightValue": "server_error",
+                  "operator": {
+                    "type": "string",
+                    "operation": "equals"
+                  }
+                }
+              ],
+              "combinator": "and"
+            }
+          }
+        ],
+        "options": {
+          "fallbackOutput": "none"
+        }
+      },
+      "id": "switch-status",
+      "name": "Switch \u2014 Result Status",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "return-result",
+      "name": "Return Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1320,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input / Validate": {
+      "main": [
+        [
+          {
+            "node": "Generate Idempotency Key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Idempotency Key": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request \u2014 Django Qualification API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request \u2014 Django Qualification API": {
+      "main": [
+        [
+          {
+            "node": "Normalize Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Response": {
+      "main": [
+        [
+          {
+            "node": "Switch \u2014 Result Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch \u2014 Result Status": {
+      "main": [
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Input / Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

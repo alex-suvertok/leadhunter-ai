@@ -6,3 +6,5 @@ pytest>=8.3,<9.0
 pytest-django>=4.9,<5.0
 pydantic>=2.11,<3.0
 google-genai>=2.0.0,<3.0.0
+gunicorn>=23.0,<24.0
+whitenoise>=6.6,<7.0

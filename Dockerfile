@@ -16,6 +16,7 @@ RUN pip install --upgrade pip \
     && pip install -r requirements.txt
 
 COPY . /app
+RUN DJANGO_SETTINGS_MODULE=config.settings.development python manage.py collectstatic --noinput
 
 EXPOSE 8000
 

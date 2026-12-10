@@ -19,7 +19,7 @@ from urllib import error, parse, request
 
 DEFAULT_USER_AGENT = "LeadHunterAI/0.1 (+https://leadhunter.ai; website research)"
 DEFAULT_TIMEOUT_SECONDS = 10.0
-DEFAULT_MAX_BYTES = 1_000_000  # 1 MB
+DEFAULT_MAX_BYTES = 2_000_000  # 2 MB
 DEFAULT_MAX_REDIRECTS = 5
 DEFAULT_MAX_REQUESTS_PER_DOMAIN = 1
 
@@ -190,10 +190,14 @@ class SafeHTTPClient:
 
     def fetch_html(self, url: str) -> FetchResponse:
         current_url = validate_public_http_url(url)
+        # Per-domain allowance counts one top-level fetch per domain, not each
+        # redirect hop. Redirect targets are still validated (SSRF/URL checks)
+        # and bounded by max_redirects + loop detection below.
+        self._check_domain_limit(current_url)
         redirects = 0
+        visited_urls = {current_url}
 
         while True:
-            self._check_domain_limit(current_url)
             req = request.Request(
                 current_url,
                 headers={
@@ -221,6 +225,9 @@ class SafeHTTPClient:
                     if redirects > self.max_redirects:
                         raise WebsiteFetchError("Too many redirects.") from exc
                     current_url = validate_public_http_url(next_url)
+                    if current_url in visited_urls:
+                        raise WebsiteFetchError("Redirect loop detected.") from exc
+                    visited_urls.add(current_url)
                     continue
                 raise WebsiteFetchError(f"HTTP error {exc.code} while fetching URL.") from exc
             except (error.URLError, TimeoutError, socket.timeout) as exc:
@@ -234,6 +241,9 @@ class SafeHTTPClient:
                 if redirects > self.max_redirects:
                     raise WebsiteFetchError("Too many redirects.")
                 current_url = validate_public_http_url(parse.urljoin(current_url, location))
+                if current_url in visited_urls:
+                    raise WebsiteFetchError("Redirect loop detected.")
+                visited_urls.add(current_url)
                 continue
 
             if int(status) >= 400:

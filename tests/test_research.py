@@ -317,3 +317,107 @@ def test_research_service_missing_website_unsupported():
     assert result.status.value == "unsupported"
     assert result.error is not None
     assert result.error.code == "missing_website"
+
+
+def _redirect_exc(from_url: str, location: str, code: int = 302):
+    return error.HTTPError(from_url, code, "Found", hdrs={"Location": location}, fp=io.BytesIO(b""))
+
+
+def test_default_max_bytes_is_2mb(monkeypatch):
+    _patch_public_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
+    assert SafeHTTPClient().max_bytes == 2_000_000
+
+
+@pytest.mark.parametrize("size,should_pass", [(99, True), (100, True), (101, False)])
+def test_size_limit_below_at_and_above(monkeypatch, size: int, should_pass: bool):
+    _patch_public_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
+    opener = FakeOpener([FakeHTTPResponse(body=b"a" * size, url="https://example.com/")])
+    _patch_opener(monkeypatch, opener)
+    client = SafeHTTPClient(max_bytes=100)
+    if should_pass:
+        resp = client.fetch_html("https://example.com")
+        assert len(resp.body) == size
+    else:
+        with pytest.raises(WebsiteFetchError) as exc:
+            client.fetch_html("https://example.com")
+        assert "max size" in str(exc.value).lower()
+
+
+def test_same_domain_redirect_succeeds(monkeypatch):
+    _patch_public_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
+    opener = FakeOpener([
+        _redirect_exc("https://example.com/old", "/final"),
+        FakeHTTPResponse(body=b"<html><title>Final</title></html>", url="https://example.com/final"),
+    ])
+    _patch_opener(monkeypatch, opener)
+    client = SafeHTTPClient(max_requests_per_domain=1)
+    resp = client.fetch_html("https://example.com/old")
+    assert "Final" in resp.text
+    assert len(opener.requests) == 2
+
+
+def test_multiple_redirects_within_limit_succeed(monkeypatch):
+    _patch_public_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
+    opener = FakeOpener([
+        _redirect_exc("https://example.com/a", "/b"),
+        _redirect_exc("https://example.com/b", "/c"),
+        _redirect_exc("https://example.com/c", "/d"),
+        FakeHTTPResponse(body=b"<html><title>D</title></html>", url="https://example.com/d"),
+    ])
+    _patch_opener(monkeypatch, opener)
+    client = SafeHTTPClient(max_requests_per_domain=1, max_redirects=5)
+    resp = client.fetch_html("https://example.com/a")
+    assert "D</title>" in resp.text
+    assert len(opener.requests) == 4
+
+
+def test_redirects_exceeding_max_redirects_fail(monkeypatch):
+    _patch_public_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
+    opener = FakeOpener([
+        _redirect_exc("https://example.com/a", "/b"),
+        _redirect_exc("https://example.com/b", "/c"),
+        _redirect_exc("https://example.com/c", "/d"),
+    ])
+    _patch_opener(monkeypatch, opener)
+    client = SafeHTTPClient(max_redirects=2)
+    with pytest.raises(WebsiteFetchError) as exc:
+        client.fetch_html("https://example.com/a")
+    assert "Too many redirects" in str(exc.value)
+
+
+def test_redirect_loop_rejected(monkeypatch):
+    _patch_public_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
+    opener = FakeOpener([
+        _redirect_exc("https://example.com/a", "/b"),
+        _redirect_exc("https://example.com/b", "/a"),
+    ])
+    _patch_opener(monkeypatch, opener)
+    client = SafeHTTPClient()
+    with pytest.raises(WebsiteFetchError) as exc:
+        client.fetch_html("https://example.com/a")
+    assert "Redirect loop" in str(exc.value)
+
+
+def test_redirect_to_hostname_resolving_private_ip_blocked(monkeypatch):
+    _patch_public_dns(monkeypatch, {"example.com": ["93.184.216.34"], "evil.example": ["10.0.0.5"]})
+    opener = FakeOpener([_redirect_exc("https://example.com/", "https://evil.example/")])
+    _patch_opener(monkeypatch, opener)
+    client = SafeHTTPClient()
+    with pytest.raises(BlockedURLError):
+        client.fetch_html("https://example.com/")
+    assert len(opener.requests) == 1  # redirect target never fetched
+
+
+def test_second_top_level_fetch_same_domain_still_blocked_after_redirects(monkeypatch):
+    _patch_public_dns(monkeypatch, {"example.com": ["93.184.216.34"]})
+    opener = FakeOpener([
+        _redirect_exc("https://example.com/old", "/final"),
+        FakeHTTPResponse(body=b"<html><title>F</title></html>", url="https://example.com/final"),
+        FakeHTTPResponse(body=b"<html><title>2</title></html>", url="https://example.com/other"),
+    ])
+    _patch_opener(monkeypatch, opener)
+    client = SafeHTTPClient(max_requests_per_domain=1)
+    client.fetch_html("https://example.com/old")  # redirect hops do not consume extra allowance
+    with pytest.raises(WebsiteFetchError) as exc:
+        client.fetch_html("https://example.com/other")
+    assert "Per-domain request limit" in str(exc.value)

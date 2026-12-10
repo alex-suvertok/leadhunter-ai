@@ -18,6 +18,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.companies.models import CompanyResearch
+from integrations.qualification.eligibility import evaluate_qualification_eligibility
 from integrations.qualification.orchestration import (
     QualificationPipelineStatus,
     run_qualification_pipeline,
@@ -177,6 +178,14 @@ class LeadViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
                 status_code=status.HTTP_409_CONFLICT,
                 code="ineligible_research_status",
                 message=f"CompanyResearch status '{research.status}' is not eligible for qualification.",
+                lead_id=lead.id,
+                company_research_id=research.id,
+            )
+        if not evaluate_qualification_eligibility(research).allowed:
+            return self._error_response(
+                status_code=status.HTTP_409_CONFLICT,
+                code="insufficient_research_data",
+                message="CompanyResearch has insufficient research data for qualification.",
                 lead_id=lead.id,
                 company_research_id=research.id,
             )

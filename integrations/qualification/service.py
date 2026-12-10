@@ -34,9 +34,13 @@ from integrations.qualification.schemas import (
     WebsiteResearchContext,
     WebsiteResearchHeadings,
 )
+from integrations.qualification.eligibility import evaluate_qualification_eligibility
 from integrations.qualification.validators import SemanticValidationResult, validate_qualification_output
+from integrations.research.quality import evaluate_research_quality
 
 # Contract-supported baseline limitations (deterministic, system-defined).
+LOW_CONFIDENCE_THRESHOLD = 0.60
+
 _BASELINE_RESEARCH_LIMITATIONS: tuple[str, ...] = (
     "homepage_only",
     "no_js_rendering",
@@ -56,6 +60,7 @@ class PreparedQualificationRequest:
     qualification_input: QualificationInput
     evidence_registry: list[EvidenceRegistryItem]
     signal_evidence_payload: dict[str, list[dict[str, Any]]]
+    research_quality: str = "ready"
 
 
 @dataclass(frozen=True, slots=True)
@@ -599,6 +604,7 @@ def prepare_qualification_request(
         qualification_input=final_input,
         evidence_registry=list(final_input.evidence_registry),
         signal_evidence_payload=signal_evidence_payload,
+        research_quality=evaluate_research_quality(company_research).readiness,
     )
 
 
@@ -662,6 +668,27 @@ def build_analysis_payload(
     }
     evidence_registry = [item.model_dump(mode="json") for item in prepared.evidence_registry]
 
+    # Deterministic manual-review rules (cannot be overridden by the model).
+    effective_manual_review_required = bool(validated.manual_review_required)
+    effective_manual_review_reasons: list[str] = []
+    for _reason in validated.manual_review_reasons:
+        if _reason not in effective_manual_review_reasons:
+            effective_manual_review_reasons.append(_reason)
+
+    def _force_review(code: str) -> None:
+        nonlocal effective_manual_review_required
+        effective_manual_review_required = True
+        if code not in effective_manual_review_reasons:
+            effective_manual_review_reasons.append(code)
+
+    if getattr(prepared, "research_quality", "ready") == "needs_review":
+        _force_review("research_quality_needs_review")
+    if float(output.lead_qualification.confidence) < LOW_CONFIDENCE_THRESHOLD:
+        _force_review("low_confidence")
+    for _idx, _opp in enumerate(output.automation_opportunities):
+        if _opp.basis.value == "inference" and _opp.validation_needed is not True:
+            _force_review(f"opportunity[{_idx}]:inference_without_validation")
+
     evidence_envelope: dict[str, Any] = {
         "company_research_id": prepared.company_research_id,
         "source": {
@@ -672,8 +699,8 @@ def build_analysis_payload(
         "resolved_evidence": resolved_evidence,
         "evidence_registry": evidence_registry,
         "manual_review": {
-            "required": bool(validated.manual_review_required),
-            "reasons": list(validated.manual_review_reasons),
+            "required": effective_manual_review_required,
+            "reasons": list(effective_manual_review_reasons),
         },
         "warnings": list(validated.warnings),
     }
@@ -691,8 +718,8 @@ def build_analysis_payload(
         reason=output.reasoning_summary,
         opportunities=opportunities,
         evidence=evidence_envelope,
-        manual_review_required=bool(validated.manual_review_required),
-        manual_review_reasons=list(validated.manual_review_reasons),
+        manual_review_required=effective_manual_review_required,
+        manual_review_reasons=list(effective_manual_review_reasons),
         warnings=list(validated.warnings),
         provider=provider,
         model=model,
@@ -710,9 +737,20 @@ def run_gemini_qualification(
     """Run provider-agnostic qualification flow with Gemini adapter.
 
     Flow:
-    prepare_qualification_request -> Gemini provider -> validate_provider_output
-    -> build_analysis_payload
+    eligibility gate -> prepare_qualification_request -> Gemini provider
+    -> validate_provider_output -> build_analysis_payload
     """
+    _decision = evaluate_qualification_eligibility(company_research)
+    if not _decision.allowed:
+        if _decision.failure_code == "insufficient_research_data":
+            raise QualificationInputError(
+                "company_research: insufficient research data for qualification "
+                f"(research_quality={_decision.readiness})"
+            )
+        raise QualificationInputError(
+            "company_research: research status is not eligible for qualification "
+            f"(status={getattr(company_research, 'status', None)!r})"
+        )
     prepared = prepare_qualification_request(
         company=company,
         company_research=company_research,

@@ -29,6 +29,7 @@ from integrations.qualification.exceptions import (
     QualificationSemanticError,
     QualificationValidationError,
 )
+from integrations.qualification.eligibility import evaluate_qualification_eligibility
 from integrations.qualification.persistence import persist_qualification_analysis
 from integrations.qualification.service import (
     QualificationAnalysisPayload,
@@ -48,6 +49,7 @@ class QualificationFailureCategory:
     INVALID_INPUT = "invalid_input"
     IDENTITY_MISMATCH = "identity_mismatch"
     INELIGIBLE_RESEARCH_STATUS = "ineligible_research_status"
+    INSUFFICIENT_RESEARCH_DATA = "insufficient_research_data"
     PROVIDER_CONFIG = "provider_config"
     PROVIDER_AUTH = "provider_auth"
     PROVIDER_QUOTA = "provider_quota"
@@ -243,14 +245,24 @@ def run_qualification_pipeline(
         if validated_research.company_id != validated_lead.company_id:
             raise ValueError("company_research.company_id does not match lead.company_id.")
 
-        if validated_research.status != CompanyResearch.Status.SUCCESS:
+        _eligibility = evaluate_qualification_eligibility(validated_research)
+        if not _eligibility.allowed:
+            _is_insufficient = _eligibility.failure_code == "insufficient_research_data"
             result = _result(
                 status=QualificationPipelineStatus.INELIGIBLE,
                 lead=validated_lead,
                 company_research=validated_research,
                 duration_ms=_duration_ms(start),
-                failure_category=QualificationFailureCategory.INELIGIBLE_RESEARCH_STATUS,
-                error_message=f"CompanyResearch status '{validated_research.status}' is not eligible for qualification.",
+                failure_category=(
+                    QualificationFailureCategory.INSUFFICIENT_RESEARCH_DATA
+                    if _is_insufficient
+                    else QualificationFailureCategory.INELIGIBLE_RESEARCH_STATUS
+                ),
+                error_message=(
+                    "CompanyResearch has insufficient research data for qualification."
+                    if _is_insufficient
+                    else f"CompanyResearch status '{validated_research.status}' is not eligible for qualification."
+                ),
             )
             _log(
                 "ineligible_research",

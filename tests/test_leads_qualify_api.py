@@ -42,11 +42,16 @@ class FakeResult:
 
 
 def _signals_payload() -> dict:
-    return {"source_url": "https://ager.ua/uk/", "signals": [{"key": "ecom_product_catalog", "category": "ecommerce", "detected": True, "confidence": "medium", "status": "detected", "source_url": "https://ager.ua/uk/", "evidence": [{"kind": "text", "value": "Інтернет-магазин", "source_url": "https://ager.ua/uk/"}]}], "metadata": {"total": 1, "detected": 1, "not_detected": 0, "unknown": 0}}
+    sig = [
+        {"key": "ecom_product_catalog", "category": "ecommerce", "detected": True, "confidence": "medium", "status": "detected", "source_url": "https://ager.ua/uk/", "evidence": [{"kind": "text", "value": "Інтернет-магазин", "source_url": "https://ager.ua/uk/"}]},
+        {"key": "delivery_general", "category": "delivery", "detected": True, "confidence": "low", "status": "detected", "source_url": "https://ager.ua/uk/", "evidence": [{"kind": "text", "value": "Доставка по всій Україні", "source_url": "https://ager.ua/uk/"}]},
+        {"key": "support_phone", "category": "support", "detected": True, "confidence": "high", "status": "detected", "source_url": "https://ager.ua/uk/", "evidence": [{"kind": "text", "value": "+3800000000", "source_url": "https://ager.ua/uk/"}]},
+    ]
+    return {"source_url": "https://ager.ua/uk/", "signals": sig, "metadata": {"total": 3, "detected": 3, "not_detected": 0, "unknown": 0}}
 
 
 def _page_data() -> dict:
-    return {"requested_url": "https://ager.ua/uk/", "final_url": "https://ager.ua/uk/", "status_code": 200, "content_type": "text/html", "title": "AGER", "meta_description": "desc", "canonical_url": "https://ager.ua/uk/", "h1": ["H1"], "h2": ["H2"], "visible_text": "text", "internal_links": ["https://ager.ua/uk/cat/"], "external_links": []}
+    return {"requested_url": "https://ager.ua/uk/", "final_url": "https://ager.ua/uk/", "status_code": 200, "content_type": "text/html", "title": "AGER", "meta_description": "desc", "canonical_url": "https://ager.ua/uk/", "h1": ["H1"], "h2": ["H2"], "visible_text": "AGER clothing store. Delivery across Ukraine. " * 12, "internal_links": ["https://ager.ua/uk/cat/"], "external_links": []}
 
 
 @pytest.fixture
@@ -235,7 +240,7 @@ def test_same_key_same_request_returns_stored_result_without_second_call(auth_cl
 
 
 def test_same_key_different_payload_returns_409(auth_client: APIClient, lead: Lead, research: CompanyResearch, monkeypatch: pytest.MonkeyPatch) -> None:
-    other_research = CompanyResearch.objects.create(company=lead.company, status=CompanyResearch.Status.SUCCESS)
+    other_research = CompanyResearch.objects.create(company=lead.company, status=CompanyResearch.Status.SUCCESS, page_data=_page_data(), signals=_signals_payload())
     called = {"n": 0}
     monkeypatch.setattr("apps.leads.views.run_qualification_pipeline", lambda **kw: called.__setitem__("n", called["n"] + 1) or _completed_result(lead, research, _mk_analysis(lead, research).id))
 

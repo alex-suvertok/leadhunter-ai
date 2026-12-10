@@ -141,6 +141,29 @@ class WebsiteResearchService:
 
         signals_report = extract_homepage_signals(page)
 
+        if self._is_empty_content(page):
+            # Transport succeeded (200 HTML) but the document contains no usable
+            # homepage content (e.g. a ~518-byte anti-bot/JS-challenge stub):
+            # no visible text, title, headings, or links. Zero detected signals
+            # alone does NOT trigger this — a contentful page stays success.
+            return ResearchResult(
+                company_id=getattr(company, "id", None),
+                domain=domain,
+                website_url=website_url,
+                status=ResearchStatus.UNSUPPORTED,
+                error=ResearchError(
+                    code="empty_content",
+                    message="Homepage returned no visible content (empty HTML stub).",
+                ),
+                page=page,
+                signals=signals_report.to_dict(),
+                metadata={
+                    "encoding": response.encoding,
+                    "bytes_downloaded": len(response.body),
+                    "final_url": response.final_url,
+                },
+            )
+
         return ResearchResult(
             company_id=getattr(company, "id", None),
             domain=domain,
@@ -153,6 +176,18 @@ class WebsiteResearchService:
                 "bytes_downloaded": len(response.body),
                 "final_url": response.final_url,
             },
+        )
+
+    @staticmethod
+    def _is_empty_content(page: ResearchPage) -> bool:
+        """True only when ALL content signals are absent (stub-page guard)."""
+        return (
+            not (page.visible_text or "").strip()
+            and not (page.title or "").strip()
+            and not page.h1
+            and not page.h2
+            and not page.internal_links
+            and not page.external_links
         )
 
     @staticmethod

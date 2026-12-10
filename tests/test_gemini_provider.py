@@ -50,8 +50,19 @@ def _signals_payload() -> dict:
                     {"kind": "text", "value": "Доставка по всій Україні", "source_url": "https://ager.ua/uk/"},
                 ],
             },
+            {
+                "key": "support_email",
+                "category": "support",
+                "detected": True,
+                "confidence": "high",
+                "status": "detected",
+                "source_url": "https://ager.ua/uk/",
+                "evidence": [
+                    {"kind": "text", "value": "shop@ager.ua", "source_url": "https://ager.ua/uk/"},
+                ],
+            },
         ],
-        "metadata": {"total": 2, "detected": 2, "not_detected": 0, "unknown": 0},
+        "metadata": {"total": 3, "detected": 3, "not_detected": 0, "unknown": 0},
     }
 
 
@@ -66,7 +77,7 @@ def _page_data() -> dict:
         "canonical_url": "https://ager.ua/uk/",
         "h1": ["Нові надходження"],
         "h2": ["Жінкам"],
-        "visible_text": "Інтернет-магазин одягу AGER. Доставка по всій Україні.",
+        "visible_text": "Інтернет-магазин одягу AGER. Доставка по всій Україні. " * 12,
         "internal_links": ["https://ager.ua/uk/women/zhenskie-bluzy/"],
         "external_links": [],
     }

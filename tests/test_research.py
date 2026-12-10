@@ -421,3 +421,75 @@ def test_second_top_level_fetch_same_domain_still_blocked_after_redirects(monkey
     with pytest.raises(WebsiteFetchError) as exc:
         client.fetch_html("https://example.com/other")
     assert "Per-domain request limit" in str(exc.value)
+
+
+def _service_for_html(monkeypatch, html: bytes, domain: str = "shop.ua"):
+    _patch_public_dns(monkeypatch, {domain: ["93.184.216.34"]})
+    opener = FakeOpener([FakeHTTPResponse(body=html, url=f"https://{domain}/")])
+    _patch_opener(monkeypatch, opener)
+    return WebsiteResearchService(client=SafeHTTPClient(max_requests_per_domain=2))
+
+
+@pytest.mark.django_db
+def test_empty_stub_html_is_unsupported_empty_content(monkeypatch):
+    # ~518-byte style stub: only script, no visible content/metadata/links.
+    html = b"<html><head><script>var x=1;</script></head><body><script>challenge()</script></body></html>"
+    service = _service_for_html(monkeypatch, html)
+    company = Company.objects.create(name="Stub", domain="shop.ua", website="https://shop.ua")
+    result = service.research_company(company)
+    assert result.status.value == "unsupported"
+    assert result.error is not None and result.error.code == "empty_content"
+    # diagnostic metadata preserved for persistence
+    assert result.metadata["bytes_downloaded"] == len(html)
+    assert result.page is not None and result.page.final_url == "https://shop.ua/"
+
+
+@pytest.mark.django_db
+def test_whitespace_only_text_is_empty_content(monkeypatch):
+    service = _service_for_html(monkeypatch, b"<html><body>   \n\t  </body></html>")
+    company = Company.objects.create(name="WS", domain="shop.ua", website="https://shop.ua")
+    result = service.research_company(company)
+    assert result.status.value == "unsupported"
+    assert result.error is not None and result.error.code == "empty_content"
+
+
+@pytest.mark.django_db
+def test_text_with_zero_detected_signals_stays_success(monkeypatch):
+    html = b"<html><head><title>Plain</title></head><body><p>Some plain descriptive text without shop signals.</p></body></html>"
+    service = _service_for_html(monkeypatch, html)
+    company = Company.objects.create(name="Plain", domain="shop.ua", website="https://shop.ua")
+    result = service.research_company(company)
+    assert result.status.value == "success"
+    assert result.error is None
+
+
+@pytest.mark.django_db
+def test_title_without_visible_text_preserves_success(monkeypatch):
+    html = b"<html><head><title>Only Title</title></head><body></body></html>"
+    service = _service_for_html(monkeypatch, html)
+    company = Company.objects.create(name="T", domain="shop.ua", website="https://shop.ua")
+    result = service.research_company(company)
+    assert result.status.value == "success"
+
+
+@pytest.mark.django_db
+def test_links_without_visible_text_preserve_success(monkeypatch):
+    html = b'<html><body><a href="/catalog">Catalog</a></body></html>'
+    service = _service_for_html(monkeypatch, html)
+    company = Company.objects.create(name="L", domain="shop.ua", website="https://shop.ua")
+    result = service.research_company(company)
+    assert result.status.value == "success"
+
+
+@pytest.mark.django_db
+def test_empty_content_persists_as_unsupported(monkeypatch):
+    from integrations.research.persistence import research_and_persist_company
+
+    html = b"<html><head><script>x()</script></head><body></body></html>"
+    service = _service_for_html(monkeypatch, html)
+    company = Company.objects.create(name="StubPersist", domain="shop.ua", website="https://shop.ua")
+    record = research_and_persist_company(company, service=service)
+    assert record.status == "unsupported"
+    assert record.error_code == "empty_content"
+    assert record.final_url == "https://shop.ua/"
+    assert record.metadata.get("bytes_downloaded") == len(html)

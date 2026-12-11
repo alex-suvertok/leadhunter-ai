@@ -1,32 +1,26 @@
-# LeadHunter AI (Django Foundation)
+# LeadHunter AI — MVP v0.1
 
-LeadHunter AI is an automated lead generation system for AI automation service providers.
+LeadHunter AI discovers Ukrainian e-commerce companies, researches their public homepages,
+and uses an LLM (Google Gemini) to produce evidence-grounded business-automation
+qualification analyses stored as auditable LeadAnalysis records. An n8n workflow triggers
+qualification through a token-authenticated Django API.
 
-This repository currently contains **Phase 1: Django foundation** — a runnable backend skeleton with Dockerized local development, PostgreSQL configuration, and a basic health API. Business logic (company/lead models, scraping, AI qualification, n8n workflows) will be added in later phases.
+## Architecture (implemented)
 
-## Project purpose
+```
+SerpApi discovery ──► Company / CompanySource
+Website research (SafeHTTPClient, homepage only) ──► CompanyResearch (append-only history)
+Research quality evaluator (shared) ──► qualification eligibility gate
+Django API POST /api/v1/leads/{id}/qualify/  (DRF token auth + Idempotency-Key)
+  └─► orchestration ──► Gemini provider ──► semantic/evidence validation
+                        └─► deterministic scoring ──► atomic persistence (LeadAnalysis + Lead snapshot)
+Nginx Gateway (loopback :8080, qualify-path only) ──► Cloudflare Quick Tunnel ──► n8n Cloud
+Gunicorn + WhiteNoise serve Django (:8000, loopback-bound; Admin is local-only)
+```
 
-LeadHunter AI is intended to:
-
-- Discover e-commerce businesses.
-- Collect publicly available company information.
-- Analyze companies using an external LLM API.
-- Identify potential business automation opportunities.
-- Score and store qualified leads.
-
-## Architecture overview (planned)
-
-- **Django + Django REST Framework** — backend API and business logic.
-- **PostgreSQL** — primary data store.
-- **n8n** — workflow automation (later phase).
-- **External LLM API** — AI-powered company qualification (later phase).
-- **Docker Compose** — local development environment.
-
-Current Phase 1 scope:
-- Django project/config split (`base` / `development`).
-- Three domain apps registered: `companies`, `leads`, `automation` (empty models/admin for now).
-- Health endpoint: `GET /api/v1/health/`.
-- Docker Compose setup for `web` (Django) + `db` (PostgreSQL).
+Current scope is the complete MVP pipeline (Phases 1–10): discovery, research, quality
+audit/gating, AI qualification with idempotent API, Nginx gateway, and n8n workflow
+(`docs/n8n/leadhunter-qualify.workflow.json`).
 
 ## Technology stack
 
@@ -82,6 +76,10 @@ Environment variables used:
 - `ALLOWED_HOSTS` — comma-separated hosts
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`
 - `LOG_LEVEL`, `LANGUAGE_CODE`, `TIME_ZONE`
+- `SERPAPI_API_KEY`, `SERPAPI_REQUEST_BUDGET` (default 5, hard-capped), `SERPAPI_REQUEST_BUDGET_HARD_MAX`
+- `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS` (default 120)
+
+Never commit a real `.env`; copy `.env.example` and fill values locally.
 
 ## Run with Docker Compose
 
@@ -93,7 +91,10 @@ docker compose up --build
 
 This starts:
 - `db` (PostgreSQL) with a persistent named volume (`postgres_data`)
-- `web` (Django) which waits for DB health, runs migrations, then starts the dev server
+- `web` (Gunicorn; waits for DB health, runs migrations + collectstatic on startup;
+  production-like settings via Compose env: `config.settings.base`, `DEBUG=False`,
+  `ALLOWED_HOSTS=localhost,127.0.0.1`, WhiteNoise serves collected static files)
+- `gateway` (Nginx, loopback `127.0.0.1:8080`, proxies only the qualification POST path)
 
 The API will be available at: `http://localhost:8000`
 
@@ -221,3 +222,100 @@ Useful options:
 - Creates/links a `CompanySource` with `source_type=serpapi` and preserves raw search metadata.
 - Skips obvious non-store/irrelevant domains (social networks, marketplaces/directories, etc.) using conservative heuristics.
 - Does not invent company data; stores only discovered fields (name/title-derived, URL/domain, snippet, Ukraine country).
+
+
+## Website research
+
+Homepage-only research with SSRF protections (safe client: public URLs only, DNS/private-IP
+blocking, redirect validation, 10s timeout, 2 MB limit, 1 fetch/domain, redirect-loop
+detection). Empty HTML stubs are classified `unsupported`/`empty_content`.
+
+```bash
+# Single company (performs one external HTTP fetch)
+docker compose exec web python manage.py research_company --company-id <ID>
+docker compose exec web python manage.py research_company --company-id <ID> --dry-run  # fetch, no persist
+
+# Bulk: only never-researched companies, sequential, shared client
+docker compose exec web python manage.py research_missing_companies --dry-run   # preview: no HTTP, no writes
+docker compose exec web python manage.py research_missing_companies --limit 5   # real run (external fetches)
+docker compose exec web python manage.py research_missing_companies --company-id <ID>  # explicit manual retry
+```
+
+Results are append-only `CompanyResearch` history rows (statuses: success/failed/blocked/unsupported).
+
+## Research quality audit
+
+Deterministic classification of the latest successful research per company
+(`ready` / `needs_review` / `insufficient_data` / `research_failed`; thresholds:
+<200 chars or 0 detected signals = insufficient; ≥500 chars + ≥3 detected + title = ready):
+
+```bash
+docker compose exec web python manage.py audit_company_research
+docker compose exec web python manage.py audit_company_research --format json --output-file audit.json
+```
+
+The same evaluator gates qualification (below), so audit categories predict eligibility.
+
+## AI qualification + API
+
+Prerequisite: a `Lead` must exist for the company (create manually, e.g. Django Admin or ORM;
+discovery/research do not create Leads). Qualification requires the selected research record
+to be `success` and not `insufficient_data`; `needs_review` proceeds but forces manual review.
+Low confidence (<0.60) and inference-without-validation also force manual review.
+
+```bash
+# Service-account user + DRF token (operator step; keep the token secret)
+docker compose exec web python manage.py createsuperuser   # or create a non-staff service user
+docker compose exec web python manage.py drf_create_token <username>
+```
+
+Endpoint (TokenAuthentication + `Idempotency-Key` header are mandatory):
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/leads/<lead_id>/qualify/ \
+  -H "Authorization: Token <token>" \
+  -H "Idempotency-Key: <unique-per-intentional-run>" \
+  -H "Content-Type: application/json" \
+  -d '{"company_research_id": <research_id>}'
+```
+
+Responses are sanitized JSON (`status`, scores, confidence, manual-review, provider/model,
+duration; errors as `{status,error:{code,message}}` with HTTP 400/401/404/409/500/502/503/504
+mapping). Replaying the same key+payload returns the stored result without another Gemini call;
+a deliberate new run needs a new key. Each successful call makes exactly one Gemini request
+and appends one `LeadAnalysis`; `Lead.status`/`qualified_at` are never changed by qualification.
+
+## n8n + Cloudflare Tunnel
+
+Import `docs/n8n/leadhunter-qualify.workflow.json` (Manual Trigger → Edit Fields →
+Validate → Generate Idempotency Key → HTTP Request → Normalize → Switch → Return Result).
+Bind the existing Header Auth credential (`Authorization` header) on the HTTP node — never
+hardcode the token. Set Edit Fields `lead_id`/`company_research_id` (example values 1/1 are
+placeholders) and replace `<TUNNEL_HOST>` in the node URL with the currently active tunnel
+hostname. n8n Cloud reaches the local stack only through a Cloudflare Quick Tunnel
+(`cloudflared tunnel --url http://127.0.0.1:8080`) terminated at the Nginx Gateway, which
+exposes only the qualification POST path. Quick Tunnel hostnames are temporary (new on
+restart) and the cloudflared process must keep running; a named tunnel is recommended for
+durable deployments (then also add the exact hostname to `ALLOWED_HOSTS`).
+
+## Tests
+
+```bash
+docker compose exec web pytest -q
+```
+
+All tests are mocked (no real SerpApi/Gemini/HTTP calls). The suite runs under
+`config.settings.development` via `pytest.ini`.
+
+## MVP limitations
+
+- Homepage-only research: no crawling, no JS rendering, no anti-bot bypass; JS-challenge/
+  empty-stub sites classify as `unsupported`.
+- Qualification quality depends on research richness; `needs_review` forces manual review
+  and `insufficient_data` is rejected.
+- `final_score = ai_score` (MVP policy); deterministic score is stored separately for audit.
+- Leads are created manually per company (no automatic lead creation in discovery/research).
+- Quick Tunnel URL is temporary; Gateway/API logs never contain credentials by design.
+- Single-host Docker Compose deployment (Gunicorn workers=2); not a hardened production HA setup.
+
+See `docs/` for phase audits and design records (qualification contract, API, gateway, research quality).

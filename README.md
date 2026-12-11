@@ -22,6 +22,32 @@ Current scope is the complete MVP pipeline (Phases 1–10): discovery, research,
 audit/gating, AI qualification with idempotent API, Nginx gateway, and n8n workflow
 (`docs/n8n/leadhunter-qualify.workflow.json`).
 
+## Architecture & Technology Decisions
+
+Component responsibilities:
+
+- **Django (backend core)** — business logic, Pydantic/semantic validation, evidence
+  registry handling, deterministic scoring, and persistence (append-only research and
+  analysis history). It is the sole owner of business rules and data integrity.
+- **Gemini (via Django)** — AI-powered qualification: Django sends prepared,
+  evidence-grounded input to Gemini and validates its structured output before
+  persistence. Gemini identifies potential automation opportunities; it never writes data.
+- **n8n (workflow orchestration)** — trigger and orchestration layer. The workflow calls
+  the Django qualification API over HTTP with a service credential and idempotency key,
+  then normalizes the result and branches on its status.
+- **PostgreSQL** — persistent application data (companies, research, leads, analyses,
+  execution/idempotency records), with Django migrations as the schema source of truth.
+
+Why n8n instead of orchestrating everything inside Django:
+
+- Workflow orchestration stays separated from core business logic.
+- Automation flows can be modified and extended visually, without changing Django code.
+- n8n provides convenient integration with external services (messaging, CRM, webhooks).
+- Django remains responsible for business rules, validation, scoring, and persistence.
+
+n8n does not replace Django or Gemini: Django owns the Gemini integration, and n8n
+orchestrates qualification through the Django API.
+
 ## Technology stack
 
 - Python 3.12+
@@ -297,6 +323,10 @@ hostname. n8n Cloud reaches the local stack only through a Cloudflare Quick Tunn
 exposes only the qualification POST path. Quick Tunnel hostnames are temporary (new on
 restart) and the cloudflared process must keep running; a named tunnel is recommended for
 durable deployments (then also add the exact hostname to `ALLOWED_HOSTS`).
+
+## Portfolio
+
+[View LeadHunter AI Portfolio (PDF)](docs/portfolio/LeadHunter_AI_Portfolio.pdf)
 
 ## Tests
 

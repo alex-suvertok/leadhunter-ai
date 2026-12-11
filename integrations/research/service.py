@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
-from typing import Any
 
 from apps.companies.models import Company
 
@@ -207,9 +205,3 @@ class WebsiteResearchService:
             error=ResearchError(code=code, message=message),
         )
 
-
-def research_result_to_dict(result: ResearchResult) -> dict[str, Any]:
-    """Convenience serializer for JSON/logging/tests (no DB persistence)."""
-    data = asdict(result)
-    data["status"] = result.status.value
-    return data

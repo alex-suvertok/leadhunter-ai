@@ -318,4 +318,4 @@ All tests are mocked (no real SerpApi/Gemini/HTTP calls). The suite runs under
 - Quick Tunnel URL is temporary; Gateway/API logs never contain credentials by design.
 - Single-host Docker Compose deployment (Gunicorn workers=2); not a hardened production HA setup.
 
-See `docs/` for phase audits and design records (qualification contract, API, gateway, research quality).
+See `docs/AI_QUALIFICATION_CONTRACT.md` for the qualification contract. Historical phase notes are archived under `docs/history/` (not required to operate the product).

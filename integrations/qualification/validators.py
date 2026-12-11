@@ -5,6 +5,7 @@ Deterministic, pure validation only (no DB/HTTP/LLM).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -189,8 +190,25 @@ def validate_opportunity_semantics(opportunity: AutomationOpportunity, *, index:
             f"automation_opportunities[{index}]: validation_question is required when validation_needed is true."
         )
 
-    if opportunity.basis.value == "inference" and opportunity.validation_needed is False:
+    if opportunity.basis.value == "inference" and opportunity.validation_needed is not True:
         warnings.append(f"opportunity[{index}]:inference_without_validation")
+
+    # Grounding warnings (non-fatal): text presupposing an existing system that
+    # channel/program evidence cannot establish, and single-evidence "observed"
+    # claims whose support is necessarily thin.
+    _presupposed = re.search(
+        r"existing\s+(telegram\s+)?(bot|cabinet|portal|integration|system)"
+        r"|expand\w*\s+(the\s+)?(existing\s+)?(telegram\s+)?bot"
+        r"|існуюч\w*\s+(бот|телеграм[- ]?бот)"
+        r"|розширення\s+функцій[^.]{0,40}бот"
+        r"|partner\s+cabinet|кабінет\s+партнер",
+        f"{opportunity.title} {opportunity.description}",
+        flags=re.IGNORECASE,
+    )
+    if _presupposed:
+        warnings.append(f"opportunity[{index}]:presupposed_existing_system")
+    if opportunity.basis.value == "observed" and len(opportunity.evidence_ids) == 1:
+        warnings.append(f"opportunity[{index}]:single_evidence_observed")
 
     return warnings
 

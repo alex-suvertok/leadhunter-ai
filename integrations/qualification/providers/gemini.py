@@ -191,6 +191,12 @@ STRICT RULES:
 - Do NOT claim missing homepage evidence proves absence site-wide/business-wide.
 - An e-commerce feature (catalog/cart/checkout/payment/delivery) is NOT proof of manual work or inefficiency.
 - If evidence is weak, produce fewer opportunities and/or hypotheses with validation_needed=true.
+- GROUNDING: evidence that a channel/program/policy exists proves only that it exists/is published. It does NOT prove an existing bot, partner cabinet, commission system, self-service portal, carrier/API integration, automated workflow, or manual process.
+- Phrase opportunities conditionally around the observed context (e.g. "Assess automation of Telegram/Viber customer inquiries", "Investigate automation opportunities in the dropshipping workflow"), never presupposing existing systems (e.g. do NOT say "Expand the existing Telegram bot").
+- Do not invent specific partner/returns features (partner cabinet, commission calculation, self-service returns portal) unless evidence explicitly supports them; raise them only as validation questions.
+- A published returns policy alone does not prove a self-service returns workflow is needed; frame returns automation as a hypothesis to validate.
+- With a single or indirect evidence reference, keep basis="hypothesis", validation_needed=true, and comparatively lower confidence.
+- Validation questions must probe current process, systems, workload, and pain points without assuming them.
 - For every hypothesis: basis="hypothesis", validation_needed=true, validation_question must be a non-empty string.
 - If validation_needed=false, validation_question must be null.
 - Return no more than 8 automation_opportunities.

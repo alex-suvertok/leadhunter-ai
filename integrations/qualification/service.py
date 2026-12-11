@@ -688,6 +688,8 @@ def build_analysis_payload(
     for _idx, _opp in enumerate(output.automation_opportunities):
         if _opp.basis.value == "inference" and _opp.validation_needed is not True:
             _force_review(f"opportunity[{_idx}]:inference_without_validation")
+        if _opp.basis.value == "observed" and len(_opp.evidence_ids) == 1:
+            _force_review(f"opportunity[{_idx}]:single_evidence_observed")
 
     evidence_envelope: dict[str, Any] = {
         "company_research_id": prepared.company_research_id,
